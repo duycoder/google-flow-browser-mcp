@@ -5,8 +5,13 @@ import { FlowError, ErrorCodes } from '../utils/errors.js';
 // The composer's settings chip reads e.g. "🍌 Nano Banana 2.1 crop_16_9 x4".
 // Its aria-label is localized, so we match on its class. In Agent mode it's empty.
 const CHIP_SELECTOR = 'button.settings-trigger-button';
-// "Agent" toggle chip next to the prompt; when pressed, Generate goes to the Flow Agent.
-const AGENT_CHIP = 'button.agent-mode-chip';
+// "Agent" toggle next to the prompt; when pressed, Generate goes to the Flow Agent.
+// Older builds: a chip; Dec 2026 build: a ✦ switch labelled "Tác nhân Flow" / "Flow Agent".
+const AGENT_CHIP = 'button.agent-mode-chip, button.switch[aria-pressed][aria-label*="Flow"]';
+// Dec 2026 build: the agent side panel hides the composer until it is collapsed.
+const SIDE_PANEL_CLOSE = 'button:visible:has-text("right_panel_close")';
+// Dec 2026 build: the ratio is a dropdown ("16:9 ▾") instead of radio buttons.
+const RATIO_TEXT = /^\s*\d+:\d+\s*arrow_drop_down\s*$/;
 
 // Material icon name shown on the chip → ratio
 const RATIO_ICONS = {
@@ -55,6 +60,12 @@ export async function readGenerationSettings(page) {
 
 /** Turn off Agent mode so Generate runs a direct generation with the chip's settings. */
 async function ensureAgentModeOff(page) {
+  const panelClose = page.locator(SIDE_PANEL_CLOSE).first();
+  if (await panelClose.isVisible().catch(() => false)) {
+    logger.info('Collapsing the agent side panel to reach the composer');
+    await panelClose.click();
+    await page.waitForTimeout(1000);
+  }
   const chip = page.locator(AGENT_CHIP).first();
   if (!(await chip.isVisible().catch(() => false))) return;
   if ((await chip.getAttribute('aria-pressed')) !== 'true') return;
@@ -88,9 +99,51 @@ async function selectRadio(page, pattern, label) {
   }
 }
 
+/** The ratio dropdown of the Dec 2026 settings panel ("16:9 ▾"), or null on older builds. */
+async function ratioDropdown(page) {
+  const dd = page.locator('button[aria-haspopup="menu"]:visible').filter({ hasText: RATIO_TEXT }).first();
+  return (await dd.isVisible().catch(() => false)) ? dd : null;
+}
+
+/** Pick the aspect ratio: radio buttons (older builds) or the ratio dropdown. */
+async function selectRatio(page, ratio) {
+  await openSettings(page);
+  const radioRe = new RegExp(`${escapeRe(ratio)}\\s*$`);
+  if (await page.locator('[role="radio"]:visible').filter({ hasText: radioRe }).first().isVisible().catch(() => false)) {
+    return selectRadio(page, radioRe, `ratio-${ratio}`);
+  }
+  const dd = await ratioDropdown(page);
+  if (!dd) {
+    await takeScreenshot(page, `setting-ratio-${ratio}-not-found`);
+    throw new FlowError(ErrorCodes.UNKNOWN_UI_CHANGE, `Ratio control not found in Flow settings panel`);
+  }
+  if (await ratioSelected(page, ratio)) return;
+  await dd.click();
+  await page.waitForTimeout(600);
+  const item = page.locator('[role="menuitem"]:visible, [role="menuitemradio"]:visible, [role="option"]:visible')
+    .filter({ hasText: new RegExp(`^\\s*${escapeRe(ratio)}(?!\\d)`) }).first(); // "16:9 Màn hình rộng"
+  if (!(await item.isVisible().catch(() => false))) {
+    await page.keyboard.press('Escape');
+    await takeScreenshot(page, `setting-ratio-${ratio}-not-found`);
+    throw new FlowError(ErrorCodes.UNKNOWN_UI_CHANGE, `Ratio "${ratio}" not in the Flow ratio menu`);
+  }
+  await item.click();
+  await page.waitForTimeout(500);
+  await openSettings(page);
+}
+
+/** True when the requested ratio is the selected one (radio or dropdown). */
+async function ratioSelected(page, ratio) {
+  const radio = page.locator('[role="radio"]:visible').filter({ hasText: new RegExp(`${escapeRe(ratio)}\\s*$`) }).first();
+  if (await radio.isVisible().catch(() => false)) return (await radio.getAttribute('aria-checked')) === 'true';
+  const dd = await ratioDropdown(page);
+  return !!dd && ((await dd.textContent()) || '').trim().startsWith(ratio);
+}
+
 async function selectModel(page, modelLabel) {
   await openSettings(page);
-  const dropdown = page.locator('button[aria-haspopup="menu"]:visible').filter({ hasText: 'arrow_drop_down' }).first();
+  const dropdown = page.locator('button[aria-haspopup="menu"]:visible').filter({ hasText: 'arrow_drop_down' })
+    .filter({ hasNotText: RATIO_TEXT }).first();
   if (!(await dropdown.isVisible().catch(() => false))) {
     throw new FlowError(ErrorCodes.UNKNOWN_UI_CHANGE, 'Model dropdown not found in Flow settings panel');
   }
@@ -134,7 +187,7 @@ export async function applyImageSettings(page, { model, ratio, quantity }) {
 
   await ensureAgentModeOff(page);
   await selectRadio(page, /^\s*image/, 'image-mode');
-  await selectRadio(page, new RegExp(`${escapeRe(ratio)}\\s*$`), `ratio-${ratio}`);
+  await selectRatio(page, ratio);
   await selectRadio(page, new RegExp(`^\\s*x${quantity}\\s*$`), `quantity-x${quantity}`);
   await selectModel(page, modelLabel);
 
@@ -190,7 +243,6 @@ export async function applyVideoSettings(page, { model, ratio, duration, quantit
   logger.info('Applying video settings in UI', { model, ratio, duration, quantity });
   const videoRe = /^\s*videocam/;
   const framesRe = /^\s*crop_free/; // "Khung hình" / "Frames"
-  const ratioRe = new RegExp(`${escapeRe(ratio)}\\s*$`);
   // "8 giây" / "8s": match the number only (Flow's Vietnamese text may use another Unicode form)
   const durationRe = new RegExp(`^\\s*${duration}(?!\\d)[^\\dx]*$`);
   const quantityRe = new RegExp(`^\\s*x${quantity}\\s*$`);
@@ -200,7 +252,7 @@ export async function applyVideoSettings(page, { model, ratio, duration, quantit
   await selectRadio(page, framesRe, 'frames-mode');
   // Model before duration: the available durations depend on it (Veo has no 10 s)
   await selectModel(page, model);
-  await selectRadio(page, ratioRe, `ratio-${ratio}`);
+  await selectRatio(page, ratio);
   await selectRadio(page, durationRe, `duration-${duration}s`);
   await selectRadio(page, quantityRe, `quantity-x${quantity}`);
   await page.waitForTimeout(500);
@@ -208,11 +260,11 @@ export async function applyVideoSettings(page, { model, ratio, duration, quantit
   await openSettings(page);
   const credits = await readCreditCost(page);
   const dropdownText = await page.locator('.cdk-overlay-pane button[aria-haspopup="menu"]:visible')
-    .filter({ hasText: 'arrow_drop_down' }).first().textContent().catch(() => '');
+    .filter({ hasText: 'arrow_drop_down' }).filter({ hasNotText: RATIO_TEXT }).first().textContent().catch(() => '');
   const checks = {
     'video mode': await isChecked(page, videoRe),
     'frames mode': await isChecked(page, framesRe),
-    [`ratio ${ratio}`]: await isChecked(page, ratioRe),
+    [`ratio ${ratio}`]: await ratioSelected(page, ratio),
     [`duration ${duration}s`]: await isChecked(page, durationRe),
     [`quantity x${quantity}`]: await isChecked(page, quantityRe),
     [`model ${model}`]: menuItemName(dropdownText || '') === model,

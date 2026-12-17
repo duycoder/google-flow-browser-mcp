@@ -1,13 +1,13 @@
 import { logger } from '../utils/logger.js';
 import { getPage } from '../browser/connect.js';
-import { get } from '../utils/config.js';
+import { get, getFlowHome } from '../utils/config.js';
 import { takeScreenshot } from '../utils/screenshots.js';
 import { detectPageElements } from '../browser/safe-actions.js';
 import { FlowError, ErrorCodes } from '../utils/errors.js';
 import fs from 'fs';
 import path from 'path';
 
-const PROJECTS_FILE = path.resolve(get('flowHome', '.'), 'config', 'flow.projects.json');
+const PROJECTS_FILE = path.resolve(getFlowHome(), 'config', 'flow.projects.json');
 
 function loadProjects() {
   try {
@@ -74,6 +74,22 @@ export async function listExistingProjects(page) {
 }
 
 /**
+ * Close Flow's "what's new" changelog modal and feature tour if they cover the project page.
+ * Escape / "Skip" only: never a button that could start a generation.
+ */
+export async function dismissIntroOverlays(page) {
+  if (await page.locator('.change-log-modal-iframe').count().catch(() => 0)) {
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(800);
+  }
+  const skip = page.locator('.cdk-overlay-container button:visible').filter({ hasText: /^\s*(Bỏ qua|Skip|Ignorer)\s*$/ }).first();
+  if (await skip.isVisible().catch(() => false)) {
+    await skip.click();
+    await page.waitForTimeout(600);
+  }
+}
+
+/**
  * Create a new project: click "Nouveau projet", optionally name it,
  * wait for the project page to load, store in local registry.
  * Returns { url, id, name }.
@@ -98,10 +114,19 @@ export async function createNewProject(page, name) {
     `[aria-label*="${label}"]`,
   ]);
 
+  // Dec 2026 build: the home page opens on a prompt composer whose "Dự án mới ▾" chip is a project
+  // PICKER (submitting it generates). The real "New project" button is on the Projects tab (grid_view).
+  const projectsTab = page.locator('button:visible').filter({ hasText: /^\s*grid_view/ }).first();
+  if (await projectsTab.isVisible().catch(() => false)) {
+    await projectsTab.click();
+    await page.waitForTimeout(2000);
+  }
+
   let clicked = false;
   for (const sel of newBtnSelectors) {
     try {
-      const btn = page.locator(sel).first();
+      // never the composer's project picker (it has a dropdown arrow)
+      const btn = page.locator(sel).filter({ hasNotText: /arrow_drop_down|keyboard_arrow_down|expand_more/ }).first();
       if (await btn.isVisible().catch(() => false)) {
         await btn.click();
         clicked = true;
@@ -119,6 +144,7 @@ export async function createNewProject(page, name) {
   }
 
   await page.waitForTimeout(4000);
+  await dismissIntroOverlays(page);
 
   const projectUrl = page.url();
   logger.info('New project created', { url: projectUrl });

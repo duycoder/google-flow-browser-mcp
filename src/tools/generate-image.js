@@ -24,14 +24,20 @@ const GENERATE_BTN = 'button[type="submit"]:has-text("arrow_forward")';
  */
 async function collectImageSources(page, excludeUuids = []) {
   return page.evaluate(exclude => {
+    // Dec 2026 build: flow.google.com/asb/<token> (not stable across re-renders; see data-media-id below)
     const uuidOf = src => (src.match(/flow-content\.google\/image\/([a-f0-9-]{36})/) ||
-      src.match(/media\.getMediaUrlRedirect\?name=([a-f0-9-]+)/) || [])[1];
+      src.match(/media\.getMediaUrlRedirect\?name=([a-f0-9-]+)/) ||
+      src.match(/flow\.google\.com\/asb\/([\w-]{20,})/) || [])[1];
     const skip = new Set(exclude);
     for (const i of document.querySelectorAll('button.chip-container img')) skip.add(uuidOf(i.src || ''));
+    for (const i of document.querySelectorAll('button.chip-container img')) if (i.dataset.mediaId) skip.add(i.dataset.mediaId);
     const out = {};
     for (const img of document.querySelectorAll('img')) {
-      const uuid = uuidOf(img.src || '');
-      if (uuid && img.width > 100 && !skip.has(uuid)) out[uuid] = img.src;
+      // The /asb/ token is re-signed whenever the grid re-renders, so an old tile can come back with a
+      // new token; data-media-id is the stable id of the media item -> key tiles by it when present.
+      const token = uuidOf(img.src || '');
+      const id = img.dataset.mediaId || token;
+      if (id && img.width > 100 && !skip.has(id) && !skip.has(token)) out[id] = img.src;
     }
     return out;
   }, excludeUuids).catch(() => ({}));
@@ -40,7 +46,8 @@ async function collectImageSources(page, excludeUuids = []) {
 /** Media uuids of the reference images currently attached to the prompt. */
 async function attachedReferenceUuids(page) {
   return page.evaluate(() => Array.from(document.querySelectorAll('button.chip-container img'))
-    .map(i => ((i.src || '').match(/\/image\/([a-f0-9-]{36})/) || [])[1]).filter(Boolean)).catch(() => []);
+    .map(i => ((i.src || '').match(/\/image\/([a-f0-9-]{36})/) || (i.src || '').match(/\/asb\/([\w-]{20,})/) || [])[1])
+    .filter(Boolean)).catch(() => []);
 }
 
 function selectModel(requested) {
@@ -283,8 +290,12 @@ export async function handleGenerateImage(args) {
       await page.waitForTimeout(2000);
 
       const current = await collectImageSources(page, referenceUuids);
+      // The grid is virtualised and newest-first: an older tile scrolled back into view is not
+      // in the snapshot, so only tiles above the first already-known tile count as new.
+      const entries = Object.entries(current);
+      const firstKnown = entries.findIndex(([uuid]) => uuid in existingImages);
       newImages = Object.fromEntries(
-        Object.entries(current).filter(([uuid]) => !(uuid in existingImages))
+        entries.filter(([uuid], i) => !(uuid in existingImages) && (firstKnown < 0 || i < firstKnown))
       );
       if (Object.keys(newImages).length >= quantity) {
         logger.info('Generated images detected in DOM', { count: Object.keys(newImages).length });

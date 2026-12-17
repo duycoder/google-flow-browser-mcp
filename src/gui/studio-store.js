@@ -2,9 +2,9 @@
 // and products (each hat). Stored as JSON next to the uploaded reference images.
 import fs from 'fs';
 import path from 'path';
-import { get } from '../utils/config.js';
+import { get, getFlowHome } from '../utils/config.js';
 
-const DATA_DIR = path.resolve(get('flowHome', '.'), 'data');
+const DATA_DIR = path.resolve(getFlowHome(), 'data');
 const STORE_FILE = path.join(DATA_DIR, 'studio.json');
 const KINDS = ['characters', 'products'];
 const MAX_IMAGES = 3;

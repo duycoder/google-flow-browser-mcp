@@ -6,7 +6,7 @@ import fs from 'fs';
 import zlib from 'zlib';
 import path from 'path';
 import { logger } from '../utils/logger.js';
-import { get } from '../utils/config.js';
+import { get, getFlowHome } from '../utils/config.js';
 import { launchKiaraProfile, navigateToFlow } from '../browser/launch-profile.js';
 import { getPage, setBrowser, isBrowserConnected } from '../browser/connect.js';
 import { verifyAccount, readSignedInEmail } from '../browser/account-check.js';
@@ -28,9 +28,9 @@ import { lastFrame, ffmpegInfo, probe, planEdit, startEdit, getJob, currentJob, 
 
 const PORT = Number(process.env.FLOW_GUI_PORT) || 4321;
 const HOST = '127.0.0.1';
-const OUTPUTS_DIR = path.resolve(get('flowHome', '.'), 'outputs');
+const OUTPUTS_DIR = path.resolve(getFlowHome(), 'outputs');
 // Reference images (product / character) uploaded from the GUI
-const UPLOADS_DIR = path.resolve(get('flowHome', '.'), 'uploads');
+const UPLOADS_DIR = path.resolve(getFlowHome(), 'uploads');
 const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
 const INDEX_HTML = path.join(import.meta.dirname, 'index.html');
 const STUDIO_HTML = path.join(import.meta.dirname, 'studio.html');
@@ -1126,7 +1126,7 @@ const server = http.createServer(async (req, res) => {
       return serveFile(res, import.meta.dirname, name);
     }
     if (req.method === 'GET' && url.pathname === '/screenshot') {
-      const root = path.resolve(get('flowHome', '.'), 'screenshots-debug');
+      const root = path.resolve(getFlowHome(), 'screenshots-debug');
       return serveFile(res, root, path.basename(url.searchParams.get('path') || ''));
     }
     res.writeHead(404);

@@ -64,6 +64,7 @@ export function get(key, fallback = undefined) {
   return config[key] !== undefined ? config[key] : fallback;
 }
 
+// flowHome in the config is relative to this repo, not to the directory the server was started from
 export function getFlowHome() {
-  return config.flowHome || FLOW_HOME;
+  return path.resolve(FLOW_HOME, config.flowHome || '.');
 }

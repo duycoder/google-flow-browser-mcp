@@ -113,7 +113,8 @@ async function verifyChips(page, expected) {
   // The caller reads the media uuids from these thumbnails to keep its own inputs out of the results
   await page.waitForFunction(([sel, n]) => {
     const imgs = Array.from(document.querySelectorAll(`${sel} img`));
-    return imgs.length >= n && imgs.every(i => /\/image\/[a-f0-9-]{36}/.test(i.src || ''));
+    // .../image/<uuid> (older builds) or .../asb/<token> (Dec 2026 build)
+    return imgs.length >= n && imgs.every(i => /\/image\/[a-f0-9-]{36}|\/asb\/[\w-]{20,}/.test(i.src || ''));
   }, [CHIP, expected], { timeout: 20000 }).catch(() => logger.warn('Chip thumbnails did not finish loading'));
 
   const attached = await page.locator(CHIP).count();

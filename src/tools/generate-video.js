@@ -40,8 +40,10 @@ async function collectVideoTiles(page) {
     const tokens = [];
     for (const t of document.querySelectorAll('flow-video-tile')) {
       const src = t.querySelector('video')?.getAttribute('src') || t.querySelector('img')?.getAttribute('src') || '';
+      // data-media-id is stable; the /asb/ token is re-signed when the grid re-renders
+      const id = t.querySelector('[data-media-id]')?.getAttribute('data-media-id');
       const m = src.match(/\/asb\/([^=?]+)/);
-      if (m) tokens.push(m[1]);
+      if (id || m) tokens.push(id || m[1]);
     }
     return tokens;
   }).catch(() => []);
@@ -57,7 +59,7 @@ async function failedTiles(page) {
 /** Hover a finished tile so Flow loads its <video>, and return the playable URL. */
 async function videoUrlForToken(page, token) {
   const tile = page.locator('flow-video-tile').filter({
-    has: page.locator(`img[src*="${token}"], video[src*="${token}"]`),
+    has: page.locator(`[data-media-id="${token}"], img[src*="${token}"], video[src*="${token}"]`),
   }).first();
   await tile.scrollIntoViewIfNeeded().catch(() => {});
   await tile.hover();
@@ -65,7 +67,7 @@ async function videoUrlForToken(page, token) {
   await video.waitFor({ state: 'attached', timeout: 15000 });
   const src = await video.getAttribute('src');
   await page.mouse.move(5, 5); // stop the preview
-  if (!src?.includes(token)) throw new Error('video URL not found for the new tile');
+  if (!src?.includes('/asb/')) throw new Error('video URL not found for the new tile');
   return src;
 }
 

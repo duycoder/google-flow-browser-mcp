@@ -3,9 +3,9 @@
 // video each on the same tab and both downloaded the same result.
 import fs from 'fs';
 import path from 'path';
-import { get } from './config.js';
+import { get, getFlowHome } from './config.js';
 
-const LOCK_FILE = path.resolve(get('flowHome', '.'), 'data', 'flow-busy.lock');
+const LOCK_FILE = path.resolve(getFlowHome(), 'data', 'flow-busy.lock');
 
 function isAlive(pid) {
   try {
