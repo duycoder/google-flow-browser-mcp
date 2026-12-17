@@ -83,7 +83,8 @@ async function waitIdle(page, ms = 5 * 60 * 1000, editUrl = null) {
 
 /** Open a video of the project grid in the scene editor, by its media token. */
 async function openVideo(page, token) {
-  const tile = page.locator('flow-video-tile').filter({ has: page.locator(`img[src*="${token}"], video[src*="${token}"]`) }).first();
+  // token = data-media-id (stable, what generate-video returns) or an older /asb/ token
+  const tile = page.locator('flow-video-tile').filter({ has: page.locator(`[data-media-id="${token}"], img[src*="${token}"], video[src*="${token}"]`) }).first();
   await tile.waitFor({ state: 'attached', timeout: 30000 });
   await tile.scrollIntoViewIfNeeded().catch(() => {});
   await tile.click();
