@@ -58,6 +58,23 @@ export async function readGenerationSettings(page) {
   };
 }
 
+// Dec 18 2026 build: the composer always talks to the Flow agent; the settings chip is gone and the
+// model / ratio / count live in Settings > Agent. Detected by the agent settings button next to Generate.
+const AGENT_SETTINGS_BTN = 'button[aria-label^="Agent settings"]';
+
+/** True when the composer is the agent-only one (no settings chip to set model / ratio / count). */
+export async function isAgentComposer(page) {
+  if (await page.locator(CHIP_SELECTOR).first().isVisible().catch(() => false)) return false;
+  return page.locator(AGENT_SETTINGS_BTN).first().isVisible().catch(() => false);
+}
+
+/** The prompt for the agent composer: ask for a plain generation with the prompt as given. */
+export function agentPrompt(prompt, { model, ratio, quantity, references }) {
+  const n = quantity === 1 ? 'exactly one image' : `exactly ${quantity} images`;
+  const ref = references ? '; use the attached image only as the style reference, do not copy its subject' : '';
+  return `Generate ${n} in ${ratio} with ${model}, using this exact prompt without changing it${ref}: ${prompt}`;
+}
+
 /** Turn off Agent mode so Generate runs a direct generation with the chip's settings. */
 async function ensureAgentModeOff(page) {
   const panelClose = page.locator(SIDE_PANEL_CLOSE).first();
@@ -156,7 +173,10 @@ async function selectModel(page, modelLabel) {
   // Compare whole names (icon stripped) so "Nano Banana 2" never matches "Nano Banana 2.1"
   const items = page.locator('[role="menuitem"]:visible');
   const names = (await items.allTextContents()).map(menuItemName);
-  const index = names.indexOf(modelLabel);
+  // exact name first; else the name followed by a note ("Nano Banana Pro Sẽ ngừng hoạt động vào ngày 22 thg 12"),
+  // never a longer model name ("Nano Banana 2" must not take "Nano Banana 2.1")
+  let index = names.indexOf(modelLabel);
+  if (index < 0) index = names.findIndex(n => n.startsWith(modelLabel + ' ') && !/^[\d.]/.test(n.slice(modelLabel.length + 1)));
   if (index < 0) {
     await page.keyboard.press('Escape');
     throw new FlowError(ErrorCodes.MODEL_NOT_AVAILABLE,

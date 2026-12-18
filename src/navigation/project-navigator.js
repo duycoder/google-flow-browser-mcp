@@ -82,9 +82,11 @@ export async function dismissIntroOverlays(page) {
     await page.keyboard.press('Escape');
     await page.waitForTimeout(800);
   }
-  const skip = page.locator('.cdk-overlay-container button:visible').filter({ hasText: /^\s*(Bỏ qua|Skip|Ignorer)\s*$/ }).first();
-  if (await skip.isVisible().catch(() => false)) {
-    await skip.click();
+  // dialogs and the homepage tour ("Welcome to the new Flow homepage… Next / Skip"), which sits outside the overlay container
+  for (let i = 0; i < 3; i++) {
+    const skip = page.locator('button:visible').filter({ hasText: /^\s*(Bỏ qua|Skip|Ignorer)\s*$/ }).first();
+    if (!(await skip.isVisible().catch(() => false))) break;
+    await skip.click().catch(() => {});
     await page.waitForTimeout(600);
   }
 }
@@ -116,6 +118,7 @@ export async function createNewProject(page, name) {
 
   // Dec 2026 build: the home page opens on a prompt composer whose "Dự án mới ▾" chip is a project
   // PICKER (submitting it generates). The real "New project" button is on the Projects tab (grid_view).
+  await dismissIntroOverlays(page); // the homepage tour covers the tabs
   const projectsTab = page.locator('button:visible').filter({ hasText: /^\s*grid_view/ }).first();
   if (await projectsTab.isVisible().catch(() => false)) {
     await projectsTab.click();
@@ -123,6 +126,9 @@ export async function createNewProject(page, name) {
   }
 
   let clicked = false;
+  // the Projects tab loads its cards a moment after the click: look again for up to ~15 s
+  for (let tries = 0; tries < 8 && !clicked; tries++) {
+  if (tries) await page.waitForTimeout(2000);
   for (const sel of newBtnSelectors) {
     try {
       // never the composer's project picker (it has a dropdown arrow)
@@ -133,6 +139,7 @@ export async function createNewProject(page, name) {
         break;
       }
     } catch { /* continue */ }
+  }
   }
 
   if (!clicked) {

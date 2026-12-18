@@ -6,9 +6,10 @@ import { takeScreenshot } from '../utils/screenshots.js';
 import { flattenPrompt } from '../navigation/prompt-input.js';
 import { prepareDownload, saveMetadata } from '../utils/file-manager.js';
 import { ensureProjectInContext } from '../navigation/project-navigator.js';
-import { applyImageSettings } from '../navigation/generation-settings.js';
+import { applyImageSettings, isAgentComposer, agentPrompt } from '../navigation/generation-settings.js';
 import { attachReferenceImages, clearReferenceImages } from '../navigation/reference-images.js';
 import { get } from '../utils/config.js';
+import { pageLines, newLimitAlert } from '../utils/flow-alerts.js';
 import fs from 'fs';
 import path from 'path';
 
@@ -133,7 +134,12 @@ export async function handleGenerateImage(args) {
 
     // STEP 4: Set Image mode + model + ratio + quantity in the settings panel,
     // then verify via the composer chip. Throws (no generation) on any mismatch.
-    const uiSettings = await applyImageSettings(page, { model, ratio, quantity });
+    // Agent-only composer (Flow, Dec 18 2026): no settings chip; the request carries model, ratio and count.
+    const agentUI = await isAgentComposer(page);
+    if (agentUI) logger.info('Agent-only composer — model, ratio and count go in the request');
+    const uiSettings = agentUI
+      ? { model, ratio, quantity, raw: 'agent composer' }
+      : await applyImageSettings(page, { model, ratio, quantity });
 
     // STEP 4b: Attach reference images (product / character) as prompt ingredients.
     // Always clear leftovers so a previous job's references don't leak into this one.
@@ -177,7 +183,9 @@ export async function handleGenerateImage(args) {
     await page.waitForTimeout(200);
     // Insert in one go: typing char-by-char exceeds the 30s action timeout on long ad prompts
     // One line: Flow splits lines into paragraphs and glues them back without spaces
-    const promptText = flattenPrompt(args.prompt);
+    const promptText = flattenPrompt(agentUI
+      ? agentPrompt(args.prompt, { model, ratio, quantity, references: referenceCount })
+      : args.prompt);
     await page.keyboard.insertText(promptText);
     await page.waitForTimeout(500);
     const typed = ((await promptInput.textContent()) || '').replace(/\s+/g, ' ').trim();
@@ -252,6 +260,7 @@ export async function handleGenerateImage(args) {
 
     // STEP 10: Click generate ⚠️ CRÉDITS SERONT CONSOMMÉS
     logger.info('⚠️⚠️⚠️ Cliquant Generate — des crédits vont être consommés');
+    const linesBefore = await pageLines(page);
     await generateBtnLocator.click();
 
     // STEP 11: Handle two possible generation flows:
@@ -289,6 +298,11 @@ export async function handleGenerateImage(args) {
     while (Date.now() - genStart < genTimeoutMs) {
       await page.waitForTimeout(2000);
 
+      const alert = await newLimitAlert(page, linesBefore);
+      if (alert) {
+        await takeScreenshot(page, 'flow-limit-warning');
+        throw new FlowError(ErrorCodes.GOOGLE_LIMIT_REACHED, `Flow báo: ${alert}`);
+      }
       const current = await collectImageSources(page, referenceUuids);
       // The grid is virtualised and newest-first: an older tile scrolled back into view is not
       // in the snapshot, so only tiles above the first already-known tile count as new.

@@ -18,6 +18,22 @@ const FRAME_LABELS = {
   end: /Kết thúc|End|Fin/,
 };
 
+// Count only the composer's chips: hovering a result tile opens an info card that shows that picture's
+// references with the same chip markup, which made the count 2 for 1 attached image. A composer chip sits
+// just above the prompt box, inside its width.
+async function composerChipCount(page) {
+  return page.evaluate((sel) => {
+    const box = Array.from(document.querySelectorAll('[contenteditable="true"], textarea'))
+      .map(e => e.getBoundingClientRect()).filter(r => r.width > 200).sort((x, y) => y.bottom - x.bottom)[0];
+    return Array.from(document.querySelectorAll(sel)).filter(c => {
+      const r = c.getBoundingClientRect();
+      if (!r.width || !r.height) return false;
+      if (!box) return true;
+      return r.top >= box.top - 220 && r.bottom <= box.bottom + 120 && r.left >= box.left - 80 && r.right <= box.right + 80;
+    }).length;
+  }, CHIP);
+}
+
 const uploadButton = page => page.locator(`${PANEL} button`).filter({ hasText: 'upload' }).first();
 
 async function openAddPanel(page) {
@@ -46,10 +62,21 @@ function frameOpener(slot) {
 
 /** Remove images left in the composer by a previous run (ingredients or frames). */
 export async function clearReferenceImages(page) {
-  const chips = page.locator(CHIP);
-  for (let n = await chips.count(); n > 0; n--) {
-    await chips.first().click();
-    await page.waitForTimeout(300);
+  await page.mouse.move(5, 5); // close any hover card: its reference chips are not the composer's
+  await page.waitForTimeout(300);
+  for (let n = await composerChipCount(page); n > 0; n--) {
+    const chips = page.locator(CHIP);
+    let clicked = false;
+    for (let i = (await chips.count()) - 1; i >= 0 && !clicked; i--) {
+      const c = chips.nth(i);
+      const r = await c.boundingBox().catch(() => null);
+      if (!r) continue;
+      const before = await composerChipCount(page);
+      await c.click().catch(() => {});
+      await page.waitForTimeout(300);
+      clicked = (await composerChipCount(page)) < before;
+    }
+    if (!clicked) break;
   }
 }
 
@@ -60,7 +87,8 @@ export async function clearReferenceImages(page) {
 async function attachOne(page, file, openPanel) {
   const name = path.basename(file);
   await openPanel(page);
-  const option = page.locator(`${PANEL} [role="option"]`).filter({ hasText: name }).first();
+  // Media list entries: [role=option] in older builds, plain buttons ("name  Hình ảnh") since Dec 18 2026
+  const option = page.locator(`${PANEL} [role="option"], ${PANEL} button`).filter({ hasText: name }).first();
 
   // Already uploaded to this project (e.g. earlier shot of the same batch)? Reuse it.
   const search = page.locator(`${PANEL} input`).first();
@@ -88,19 +116,19 @@ async function attachOne(page, file, openPanel) {
     }
   }
 
-  const chipsBefore = await page.locator(CHIP).count();
+  const chipsBefore = await composerChipCount(page);
   await option.click();
   await page.waitForTimeout(800);
   // Picking a search result may attach it right away and close the panel; otherwise it is
   // only previewed and needs "Add to prompt". Handle both.
-  const attachedDirectly = (await page.locator(CHIP).count()) > chipsBefore;
+  const attachedDirectly = (await composerChipCount(page)) > chipsBefore;
   if (!attachedDirectly) {
     const addBtn = page.locator(`${PANEL} button`).filter({ hasText: /Thêm vào câu lệnh|Add to prompt|Ajouter/ }).first();
     if (await addBtn.isVisible().catch(() => false)) await addBtn.click();
   }
   try {
-    await page.waitForFunction(
-      ([sel, n]) => document.querySelectorAll(sel).length > n, [CHIP, chipsBefore], { timeout: 10000 });
+    for (let t = 0; t < 20 && (await composerChipCount(page)) <= chipsBefore; t++) await page.waitForTimeout(500);
+    if ((await composerChipCount(page)) <= chipsBefore) throw new Error('not attached');
   } catch {
     await takeScreenshot(page, 'reference-attach-failed');
     throw new FlowError(ErrorCodes.UNKNOWN_UI_CHANGE, `Could not attach "${name}" to the prompt`);
@@ -117,7 +145,9 @@ async function verifyChips(page, expected) {
     return imgs.length >= n && imgs.every(i => /\/image\/[a-f0-9-]{36}|\/asb\/[\w-]{20,}/.test(i.src || ''));
   }, [CHIP, expected], { timeout: 20000 }).catch(() => logger.warn('Chip thumbnails did not finish loading'));
 
-  const attached = await page.locator(CHIP).count();
+  await page.mouse.move(5, 5); // close any result tile's hover card
+  await page.waitForTimeout(300);
+  const attached = await composerChipCount(page);
   if (attached !== expected) {
     await takeScreenshot(page, 'reference-count-mismatch');
     throw new FlowError(ErrorCodes.UNKNOWN_UI_CHANGE,

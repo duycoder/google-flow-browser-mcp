@@ -11,6 +11,7 @@ import { applyVideoSettings, setVideoAudio } from '../navigation/generation-sett
 import { attachFrameImages } from '../navigation/reference-images.js';
 import { fillPrompt } from '../navigation/prompt-input.js';
 import { get } from '../utils/config.js';
+import { pageLines, newLimitAlert } from '../utils/flow-alerts.js';
 
 const GENERATE_BTN = 'button[type="submit"]:has-text("arrow_forward")';
 const DEFAULT_MODEL = 'Veo 3.1 - Lite';
@@ -159,6 +160,7 @@ export async function handleGenerateVideo(args) {
     const failedBefore = (await failedTiles(page)).length;
 
     logger.info('⚠️ Clicking Generate for video — credits will be consumed', { credits: ui.credits });
+    const linesBefore = await pageLines(page);
     await generateBtn.click();
 
     const timeoutMs = get('videoGenerationTimeoutMs', 600000);
@@ -168,6 +170,11 @@ export async function handleGenerateVideo(args) {
     while (Date.now() - started < timeoutMs) {
       await page.waitForTimeout(5000);
       await scrollGridToTop(page);
+      const alert = await newLimitAlert(page, linesBefore);
+      if (alert) {
+        await takeScreenshot(page, 'flow-limit-warning');
+        throw new FlowError(ErrorCodes.GOOGLE_LIMIT_REACHED, `Flow báo: ${alert}`);
+      }
       fresh = (await collectVideoTiles(page)).filter(t => !existing.has(t));
       const failed = await failedTiles(page);
       if (failed.length > failedBefore && fresh.length < quantity) {
